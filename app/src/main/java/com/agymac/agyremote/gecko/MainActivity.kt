@@ -752,12 +752,27 @@ class MainActivity : ComponentActivity() {
             onBridgeConnected: (WebExtension.Port) -> Unit
         ): GeckoRuntime {
             val rt = sharedRuntime ?: synchronized(this) {
-                sharedRuntime ?: GeckoRuntime.create(
-                    context,
-                    GeckoRuntimeSettings.Builder()
-                        .consoleOutput(true)
-                        .build()
-                ).also { sharedRuntime = it }
+                sharedRuntime ?: run {
+                    // 恢复 v1.0.0 中显著提升连接成功率的 HTTP/3 + 双栈回退配置，同时关闭 0-RTT 防长时僵死
+                    val configFile = File(context.cacheDir, "geckoview-config.yaml").apply {
+                        writeText(
+                            """
+                            prefs:
+                              network.http.http3.enable: true
+                              network.http.http3.enable_0rtt: false
+                              network.http.http3.retry_different_ip_family: true
+                              network.http.tcp_keepalive.short_lived_connections: true
+                            """.trimIndent()
+                        )
+                    }
+                    GeckoRuntime.create(
+                        context,
+                        GeckoRuntimeSettings.Builder()
+                            .configFilePath(configFile.absolutePath)
+                            .consoleOutput(true)
+                            .build()
+                    ).also { sharedRuntime = it }
+                }
             }
 
             rt.webExtensionController.ensureBuiltIn(
