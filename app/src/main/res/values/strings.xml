@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">AgyRemote Gecko</string>
+    <string name="notification_channel_keep_alive">远程连接保活服务</string>
+    <string name="notification_channel_keep_alive_desc">保持后台 GeckoView 活跃，防止切换应用时断连重载</string>
+</resources>

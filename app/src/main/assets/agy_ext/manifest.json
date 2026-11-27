@@ -1,0 +1,23 @@
+{
+  "manifest_version": 2,
+  "name": "AgyRemote Gecko Bridge",
+  "version": "1.0",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "agy-skip@agymac.com"
+    }
+  },
+  "permissions": [
+    "nativeMessaging",
+    "nativeMessagingFromContent",
+    "geckoViewAddons"
+  ],
+  "content_scripts": [
+    {
+      "matches": ["https://antigravity.google.com/*"],
+      "js": ["hide_skip.js"],
+      "run_at": "document_start",
+      "all_frames": false
+    }
+  ]
+}
