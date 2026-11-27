@@ -88,6 +88,7 @@ import com.agymac.agyremote.gecko.service.KeepAliveService
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 import org.mozilla.geckoview.AllowOrDeny
+import org.mozilla.geckoview.ContentBlocking
 import org.mozilla.geckoview.GeckoResult
 import org.mozilla.geckoview.GeckoRuntime
 import org.mozilla.geckoview.GeckoRuntimeSettings
@@ -158,11 +159,10 @@ class MainActivity : ComponentActivity() {
                 else -> emptyArray()
             }
             if (uris.isNotEmpty()) {
+                // 实测日志确认：直接传澎湃 OS content:// URI 会导致 GeckoView 读文件报 NotFoundError (Failed to process image)；
+                // 必须先复制到本地缓存并用 Uri.fromFile(outFile) 传真实文件路径，才能通过网页的 FileReader 校验。
                 val localUris = uris.mapNotNull { copyUriToLocalCache(it) }
                 val finalUris = if (localUris.isNotEmpty()) localUris else uris.toList()
-                finalUris.forEach { u ->
-                    runCatching { grantUriPermission(packageName, u, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
-                }
                 val response = if (prompt.type == GeckoSession.PromptDelegate.FilePrompt.Type.SINGLE) {
                     prompt.confirm(this, finalUris.first())
                 } else {
@@ -315,9 +315,12 @@ class MainActivity : ComponentActivity() {
                     val result = GeckoResult<GeckoSession.PromptDelegate.PromptResponse>()
                     pendingFilePrompt = prompt
                     pendingFilePromptResult = result
-                    val intent = Intent(Intent.ACTION_GET_CONTENT).apply {
+                    // 使用标准 SAF ACTION_OPEN_DOCUMENT 替代 ACTION_GET_CONTENT，
+                    // 返回标准 DocumentsProvider content:// URI（带完整 MIME 与可读流），避免澎湃 OS 定制相册 URI 导致 GeckoView 报 Failed to process image
+                    val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                         addCategory(Intent.CATEGORY_OPENABLE)
                         type = "*/*"
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                         putExtra(Intent.EXTRA_ALLOW_MULTIPLE, prompt.type == GeckoSession.PromptDelegate.FilePrompt.Type.MULTIPLE)
                     }
                     geckoFilePickerLauncher.launch(intent)
@@ -758,8 +761,9 @@ class MainActivity : ComponentActivity() {
         ): GeckoRuntime {
             val rt = sharedRuntime ?: synchronized(this) {
                 sharedRuntime ?: run {
-                    // 实测 Clash 截图确认官方 PWA 走纯 TCP (HTTP/2) 单连接可稳稳存活 5 分钟+；
-                    // 关闭 HTTP/3 (UDP) 避免代理探测 UDP 超时，强制走纯 TCP 长连接保活
+                    // 1. 纯 TCP (HTTP/2) 长连接保活（关闭 HTTP/3 UDP 探测）
+                    // 2. 放开跨站 iframe Cookie 与存储隔离（对话和插件运行在 antigravity.static.usercontent.goog 跨站 iframe 中，
+                    //    Firefox 默认的 Total Cookie Protection 会隔离其 Cookie/状态导致对话和插件无限转圈）
                     val configFile = File(context.cacheDir, "geckoview-config.yaml").apply {
                         writeText(
                             """
@@ -768,13 +772,22 @@ class MainActivity : ComponentActivity() {
                               network.http.tcp_keepalive.short_lived_connections: true
                               network.http.tcp_keepalive.long_lived_connections: true
                               network.http.connection-retry-timeout: 150
+                              network.cookie.cookieBehavior: 0
+                              privacy.partition.network_state: false
+                              privacy.trackingprotection.enabled: false
+                              security.csp.enable: false
                             """.trimIndent()
                         )
                     }
+                    val contentBlocking = ContentBlocking.Settings.Builder()
+                        .antiTracking(ContentBlocking.AntiTracking.NONE)
+                        .cookieBehavior(ContentBlocking.CookieBehavior.ACCEPT_ALL)
+                        .build()
                     GeckoRuntime.create(
                         context,
                         GeckoRuntimeSettings.Builder()
                             .configFilePath(configFile.absolutePath)
+                            .contentBlocking(contentBlocking)
                             .consoleOutput(true)
                             .build()
                     ).also { sharedRuntime = it }
