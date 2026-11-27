@@ -158,14 +158,17 @@ class MainActivity : ComponentActivity() {
                 else -> emptyArray()
             }
             if (uris.isNotEmpty()) {
-                // 将澎湃 OS「安全访问」返回的临时 content:// URI 复制到本地缓存并保留原始扩展名，
-                // 避免 GeckoView 子进程读取权限受限导致网页报 failed to process image
-                val localUris = uris.mapNotNull { copyUriToLocalCache(it) }.toTypedArray()
-                if (localUris.isNotEmpty()) {
-                    geckoResult.complete(prompt.confirm(this, localUris))
-                } else {
-                    geckoResult.complete(prompt.confirm(this, uris))
+                val localUris = uris.mapNotNull { copyUriToLocalCache(it) }
+                val finalUris = if (localUris.isNotEmpty()) localUris else uris.toList()
+                finalUris.forEach { u ->
+                    runCatching { grantUriPermission(packageName, u, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
                 }
+                val response = if (prompt.type == GeckoSession.PromptDelegate.FilePrompt.Type.SINGLE) {
+                    prompt.confirm(this, finalUris.first())
+                } else {
+                    prompt.confirm(this, finalUris.toTypedArray())
+                }
+                geckoResult.complete(response)
                 return@registerForActivityResult
             }
         }
@@ -725,6 +728,8 @@ class MainActivity : ComponentActivity() {
             resolver.openInputStream(uri)?.use { input ->
                 outFile.outputStream().use { output -> input.copyTo(output) }
             } ?: return null
+            outFile.setReadable(true, false)
+            android.util.Log.d("AgyGeckoFile", "Copied ${outFile.name} (${outFile.length()} bytes)")
             Uri.fromFile(outFile)
         }.getOrNull()
     }
@@ -753,15 +758,16 @@ class MainActivity : ComponentActivity() {
         ): GeckoRuntime {
             val rt = sharedRuntime ?: synchronized(this) {
                 sharedRuntime ?: run {
-                    // 恢复 v1.0.0 中显著提升连接成功率的 HTTP/3 + 双栈回退配置，同时关闭 0-RTT 防长时僵死
+                    // 实测 Clash 截图确认官方 PWA 走纯 TCP (HTTP/2) 单连接可稳稳存活 5 分钟+；
+                    // 关闭 HTTP/3 (UDP) 避免代理探测 UDP 超时，强制走纯 TCP 长连接保活
                     val configFile = File(context.cacheDir, "geckoview-config.yaml").apply {
                         writeText(
                             """
                             prefs:
-                              network.http.http3.enable: true
-                              network.http.http3.enable_0rtt: false
-                              network.http.http3.retry_different_ip_family: true
+                              network.http.http3.enable: false
                               network.http.tcp_keepalive.short_lived_connections: true
+                              network.http.tcp_keepalive.long_lived_connections: true
+                              network.http.connection-retry-timeout: 150
                             """.trimIndent()
                         )
                     }

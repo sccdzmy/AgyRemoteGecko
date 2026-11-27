@@ -1,6 +1,6 @@
-# AgyRemoteGecko (v1.0.4)
+# AgyRemoteGecko (v1.1.0)
 
-基于 **Mozilla GeckoView 128 ESR (arm64-v8a)** 独立浏览器内核封装的 Android Antigravity 远程连接客户端，解决移动端 PWA 切后台频繁重载问题，并深度适配 **小米澎湃 OS 4（Android 17）**。
+基于 **Mozilla GeckoView 139 (arm64-v8a，原生 16KB 内存页对齐)** 独立浏览器内核封装的 Android Antigravity 远程连接客户端，解决移动端 PWA 切后台频繁重载问题，并深度适配 **小米澎湃 OS 4（Android 17）**。
 
 ---
 
@@ -23,9 +23,11 @@
 1. **内核对比（Android System WebView vs GeckoView vs Chrome PWA）**
    - 在弱网/代理环境下，**GeckoView 独立内核的连接稳定性明显优于 Android 系统 WebView**；
    - Android 系统 WebView 切网后容易在失效的 HTTP/2 死连接上卡顿，且无法通过激进劫持 `visibilitychange` 解决（屏蔽 `visibilitychange` 会阻断前端正常的 RPC 重连机制，导致对话和插件一直转圈）。
-2. **GeckoView HTTP/3 调优关键发现（v1.0.0 → v1.0.4）**
-   - 在 `geckoview-config.yaml` 中开启 `network.http.http3.enable: true`、`network.http.http3.retry_different_ip_family: true` 与 `network.http.tcp_keepalive.short_lived_connections: true` **显著提升了连接成功率**；
-   - 但同时开启 `enable_0rtt: true` 与 `long_lived_connections: true` 在 Clash NAT 超时后容易产生半开僵死连接，因此 **`v1.0.4` 保留 HTTP/3 与双栈回退、关闭 `0-RTT` 与长连接保活** 作为最佳平衡点。
+2. **实测协议抓包与 TCP/HTTP2 调优关键发现（v1.0.5 → v1.1.0）**
+   - 通过 Clash 实时连接详情与 `adb logcat` 实测确认：官方 PWA（`com.android.browser`）走的是 **纯 `TCP`（HTTP/2）**，单条 TCP 长连接可稳定存活 5 分钟以上，核心 RPC 为 Google Boq `ProxyCommand` / `StreamProxyCommand` / `PollSignalingMessages`，**并不走 HTTP/3 (UDP)**；
+   - 因此在 `geckoview-config.yaml` 中显式设置 `network.http.http3.enable: false`（跳过 UDP 443 探测）+ 开启短/长 TCP Keep-Alive + `connection-retry-timeout: 150`，连接速度与成功率显著提升。
+3. **16KB 内存页兼容性（Android 15/17）**
+   - GeckoView 128 ESR 的原生 `.so` 仍为 4KB 对齐，在 Android 17 上会弹 16KB 兼容警告；`v1.1.0` 已升级至 **GeckoView 139 (`139.0.20250609112858`)** 并开启 `jniLibs.useLegacyPackaging = false` 彻底消除 16KB 警告。
 3. **澎湃 OS 4 超级岛（Android 17 Live Updates）适配要点**
    - 必须声明 `POST_PROMOTED_NOTIFICATIONS` 权限；
    - 通知渠道重要性**不能为 `IMPORTANCE_LOW`**（必须 `IMPORTANCE_DEFAULT` 配合静音无震动），否则系统直接拒绝上岛；
@@ -46,4 +48,4 @@ cd AgyRemoteGecko
 ./gradlew assembleDebug
 ```
 
-产物路径：`app/build/outputs/apk/debug/AgyRemoteGecko-v1.0.4-debug.apk`
+产物路径：`app/build/outputs/apk/debug/AgyRemoteGecko-v1.1.0-debug.apk`
